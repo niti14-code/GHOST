@@ -311,8 +311,18 @@ const EnvironmentIDE = () => {
 
   const handlePanic = async () => {
     if (!confirm('⚠️ PANIC — This will permanently destroy this environment. Continue?')) return;
-    try { await fetch(`/api/env/${id}/panic`, { method: 'POST' }); } catch {}
-    navigate('/');
+    try {
+      const res = await fetch(`/api/env/${id}/panic`, { method: 'POST' });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        alert('Failed to destroy environment: ' + (errData.error || res.statusText));
+        return;
+      }
+      // Navigate to dashboard — pass state so it knows to refresh
+      navigate('/', { state: { envDestroyed: true } });
+    } catch (e) {
+      alert('Error destroying environment: ' + e.message);
+    }
   };
 
   const handlePush = async () => {

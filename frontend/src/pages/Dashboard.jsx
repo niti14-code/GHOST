@@ -25,22 +25,29 @@ const Dashboard = () => {
   const [activeEnvs, setActiveEnvs] = useState([]);
   const [user, setUser] = useState(null);
 
-  // Fetch active environments and user
+  // Fetch active environments and user — with auto-refresh
   useEffect(() => {
-    fetch('/api/env/active')
-      .then(r => r.ok ? r.json() : [])
-      .then(data => { if (Array.isArray(data)) setActiveEnvs(data); })
-      .catch(() => {});
+    const fetchEnvs = () => {
+      fetch('/api/env/active')
+        .then(r => r.ok ? r.json() : [])
+        .then(data => { if (Array.isArray(data)) setActiveEnvs(data); })
+        .catch(() => {});
+    };
+
+    fetchEnvs();
+    const interval = setInterval(fetchEnvs, 3000);
 
     fetch('/api/auth/me')
       .then(r => r.ok ? r.json() : null)
       .then(data => { if (data && !data.error) setUser(data); })
       .catch(() => {});
+
+    return () => clearInterval(interval);
   }, []);
 
   const handleAnalyze = async () => {
     if (uploadType === 'github' && !projectUrl) return;
-    
+
     setIsAnalyzing(true);
     setHealthReport(null);
 
@@ -57,8 +64,8 @@ const Dashboard = () => {
         const input = document.getElementById('folder-upload');
         if (input && input.files.length > 0) {
           for (let file of input.files) {
-            if (file.webkitRelativePath.includes('/node_modules/') || 
-                file.webkitRelativePath.includes('/.git/')) {
+            if (file.webkitRelativePath.includes('/node_modules/') ||
+              file.webkitRelativePath.includes('/.git/')) {
               continue;
             }
             formData.append('files', file);
@@ -77,6 +84,12 @@ const Dashboard = () => {
       if (!res.ok) throw new Error(raw.error || 'Analysis failed');
       setHealthReport(raw.health);
       setLastEnvId(raw.env.id);
+
+      // Refresh active environments count
+      fetch('/api/env/active')
+        .then(r => r.ok ? r.json() : [])
+        .then(data => { if (Array.isArray(data)) setActiveEnvs(data); })
+        .catch(() => { });
 
       // Redirect to spawn env for degraded health
       if (raw.health && raw.health.overallStatus !== 'Passed') {
@@ -109,7 +122,7 @@ const Dashboard = () => {
     <div className="dashboard">
       <header className="page-header">
         <div>
-          <h1>Hello, {user ? user.name || user.username : 'Developer'}</h1>
+          <h1>Hello,Developer </h1>
           <p>
             <Activity size={14} color="var(--accent-green)" />
             System health monitoring active
@@ -161,16 +174,16 @@ const Dashboard = () => {
               </p>
             </div>
           </div>
-          
+
           <div className="upload-controls">
             <div className="upload-tabs">
-              <button 
+              <button
                 className={`tab-btn-small ${uploadType === 'github' ? 'active' : ''}`}
                 onClick={() => setUploadType('github')}
               >
                 <GitBranch size={15} /> GitHub Repository
               </button>
-              <button 
+              <button
                 className={`tab-btn-small ${uploadType === 'local' ? 'active' : ''}`}
                 onClick={() => setUploadType('local')}
               >
@@ -180,9 +193,9 @@ const Dashboard = () => {
 
             <div className="upload-input-group">
               {uploadType === 'github' ? (
-                <input 
-                  type="text" 
-                  placeholder="https://github.com/username/repository" 
+                <input
+                  type="text"
+                  placeholder="https://github.com/username/repository"
                   value={projectUrl}
                   onChange={(e) => setProjectUrl(e.target.value)}
                   className="project-input"
@@ -194,12 +207,12 @@ const Dashboard = () => {
                   <span style={{ color: localFolderStatus ? 'var(--text-primary)' : 'var(--text-secondary)' }}>
                     {localFolderStatus || 'Click to select project folder'}
                   </span>
-                  <input 
-                    type="file" 
-                    id="folder-upload" 
-                    webkitdirectory="true" 
-                    directory="true" 
-                    multiple 
+                  <input
+                    type="file"
+                    id="folder-upload"
+                    webkitdirectory="true"
+                    directory="true"
+                    multiple
                     onChange={(e) => {
                       if (e.target.files.length > 0) {
                         setLocalFolderStatus(`${e.target.files.length} files selected`);
@@ -207,13 +220,13 @@ const Dashboard = () => {
                         setLocalFolderStatus(null);
                       }
                     }}
-                    style={{ position: 'absolute', opacity: 0, width: '100%', height: '100%', left: 0, top: 0, cursor: 'pointer' }} 
+                    style={{ position: 'absolute', opacity: 0, width: '100%', height: '100%', left: 0, top: 0, cursor: 'pointer' }}
                   />
                 </div>
               )}
-              
-              <button 
-                className="btn btn-primary" 
+
+              <button
+                className="btn btn-primary"
                 onClick={handleAnalyze}
                 disabled={isAnalyzing || (uploadType === 'github' && !projectUrl)}
               >
@@ -226,7 +239,7 @@ const Dashboard = () => {
           {healthReport && (
             <div className={`health-report-container ${healthReport.overallStatus.toLowerCase()}-report fade-in`}>
               <h4>Environment Health Report</h4>
-              
+
               {healthReport.overallStatus === 'Passed' ? (
                 <div className="healthy-message">
                   <CheckCircle size={24} color="var(--accent-green)" />
@@ -287,19 +300,19 @@ const Dashboard = () => {
               <AreaChart data={performanceData} margin={{ top: 10, right: 0, left: 0, bottom: 0 }}>
                 <defs>
                   <linearGradient id="colorCpu" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#ff0066" stopOpacity={0.4}/>
-                    <stop offset="95%" stopColor="#ff0066" stopOpacity={0}/>
+                    <stop offset="5%" stopColor="#ff0066" stopOpacity={0.4} />
+                    <stop offset="95%" stopColor="#ff0066" stopOpacity={0} />
                   </linearGradient>
                   <linearGradient id="colorMem" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#00e5ff" stopOpacity={0.4}/>
-                    <stop offset="95%" stopColor="#00e5ff" stopOpacity={0}/>
+                    <stop offset="5%" stopColor="#00e5ff" stopOpacity={0.4} />
+                    <stop offset="95%" stopColor="#00e5ff" stopOpacity={0} />
                   </linearGradient>
                 </defs>
                 <XAxis dataKey="time" hide />
-                <Tooltip 
-                  contentStyle={{ 
-                    backgroundColor: 'rgba(18, 14, 32, 0.95)', 
-                    borderColor: 'rgba(139, 92, 246, 0.3)', 
+                <Tooltip
+                  contentStyle={{
+                    backgroundColor: 'rgba(18, 14, 32, 0.95)',
+                    borderColor: 'rgba(139, 92, 246, 0.3)',
                     borderRadius: '10px',
                     fontSize: '12px',
                     boxShadow: '0 8px 32px rgba(0,0,0,0.4)'
@@ -338,7 +351,7 @@ const Dashboard = () => {
               </div>
             )) : (
               <div style={{ padding: '24px', textAlign: 'center', color: 'var(--text-muted)', fontSize: '13px' }}>
-                No active environments yet.<br/>Upload a project to get started.
+                No active environments yet.<br />Upload a project to get started.
               </div>
             )}
           </div>

@@ -242,13 +242,12 @@ module.exports = {
         // CHECK 6: Environment configuration
         // ==============================================================
         if (hasEnvExample && !hasEnvFile) {
+            // .env.example exists but no .env → the project NEEDS config → this is a real problem
             addCheck('Environment Config', 'Failed', '.env.example found but .env is missing — configuration needed');
         } else if (hasEnvFile) {
             addCheck('Environment Config', 'Passed', '.env file present');
-        } else if (hasPackageJson || hasRequirementsTxt) {
-            // Many projects need env vars even without an example file
-            addCheck('Environment Config', 'Warning', 'No .env file — project may need environment variables');
         }
+        // NOTE: No .env AND no .env.example → project probably doesn't need one. Don't flag it.
 
         // ==============================================================
         // CHECK 7: Docker
@@ -282,24 +281,24 @@ module.exports = {
         // CHECK 10: Unknown/bare project — no package manager at all
         // ==============================================================
         if (!hasPackageJson && !hasRequirementsTxt && !hasPipfile && !hasManagePy && !hasDocker) {
-            // Just source files with no dependency management
-            addCheck('Project Structure', 'Warning', 'No package manager detected (no package.json, requirements.txt, etc.)');
+            // Just source files with no dependency management — that's fine, not an error
+            addCheck('Project Structure', 'Passed', 'Source code detected — no package manager needed');
         }
 
         // ==============================================================
         // FINAL VERDICT
         // ==============================================================
-        // If ANY check failed → Degraded (redirect to spawn env)
-        // If only warnings → still Degraded (setup is needed)  
-        // Only all Passed → system is healthy
-        const overallStatus = failCount > 0 ? 'Degraded' : (warnCount > 0 ? 'Degraded' : 'Passed');
+        // ONLY actual failures → Degraded (redirect to spawn env for auto-fix)
+        // Warnings are informational only — NOT a reason to spawn
+        // If no failures → system is healthy, user can work normally
+        const overallStatus = failCount > 0 ? 'Degraded' : 'Passed';
 
         addCheck(
             'Ghost Protocol Verdict',
             overallStatus === 'Passed' ? 'Passed' : 'Failed',
             overallStatus === 'Passed'
                 ? 'System is fully compatible — no setup needed'
-                : `${failCount} issue(s), ${warnCount} warning(s) — Ghost Environment will auto-fix`
+                : `${failCount} issue(s) found — Ghost Environment will auto-fix`
         );
 
         return { overallStatus, checks };

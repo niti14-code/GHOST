@@ -139,6 +139,58 @@ wss.on('connection', (ws, req) => {
     });
 });
 
+// ========== Auto-Cleanup: Purge expired environments ==========
+const Environment = require('./models/Environment');
+const engine = require('./services/engine');
+
+const purgeExpiredEnvironments = async () => {
+    try {
+        const envs = await Environment.find({ status: { $ne: 'destroyed' } });
+        let purged = 0;
+
+        for (const env of envs) {
+            const createdMs = new Date(env.createdAt).getTime();
+            const ttlMs = (env.ttlSeconds || 7200) * 1000;
+            const isExpired = Date.now() > (createdMs + ttlMs);
+
+            if (isExpired) {
+                const envDir = path.join(workspacesPath, env.envId);
+                if (fs.existsSync(envDir)) {
+                    fs.rmSync(envDir, { recursive: true, force: true });
+                }
+                await Environment.updateOne({ envId: env.envId }, { status: 'destroyed' });
+                engine.triggerPanic(env.envId);
+                purged++;
+            }
+        }
+
+        // Also clean orphaned workspace directories (dirs with no DB record)
+        if (fs.existsSync(workspacesPath)) {
+            const dirs = fs.readdirSync(workspacesPath);
+            for (const dir of dirs) {
+                const dbRecord = await Environment.findOne({ envId: dir, status: { $ne: 'destroyed' } });
+                if (!dbRecord) {
+                    const dirPath = path.join(workspacesPath, dir);
+                    try {
+                        fs.rmSync(dirPath, { recursive: true, force: true });
+                        purged++;
+                    } catch (e) { /* ignore */ }
+                }
+            }
+        }
+
+        if (purged > 0) console.log(`🧹 Auto-cleanup: purged ${purged} expired/orphaned environment(s)`);
+    } catch (e) {
+        // DB might not be connected — ignore silently
+    }
+};
+
+// Run cleanup every 5 minutes
+setInterval(purgeExpiredEnvironments, 5 * 60 * 1000);
+
+// Run cleanup on startup (after a 10 second delay for DB to connect)
+setTimeout(purgeExpiredEnvironments, 10000);
+
 // ========== Start Server ==========
 server.listen(PORT, () => {
     console.log(`\n🔮 Ghost Protocol Backend running on http://localhost:${PORT}`);

@@ -147,47 +147,108 @@ exports.pushToGitHub = async (req, res) => {
     }
 };
 
-// POST /api/env/:id/panic — Destroy environment
+// POST /api/env/:id/panic — Destroy environment completely
 exports.panicDestroy = async (req, res) => {
     const envId = req.params.id;
     const envDir = path.join(WORKSPACES_DIR, envId);
 
     try {
+        // 1. Delete workspace files from disk
         if (fs.existsSync(envDir)) {
             fs.rmSync(envDir, { recursive: true, force: true });
         }
-        await Environment.deleteOne({ envId }).catch(() => { });
+
+        // 2. Mark as destroyed in DB (not delete — keeps audit trail)
+        await Environment.updateOne(
+            { envId },
+            { status: 'destroyed' }
+        ).catch(() => {});
+
+        // 3. Remove from in-memory tracking
         engine.triggerPanic(envId);
-        res.json({ message: 'Environment safely annihilated.' });
+
+        // 4. Clean up any leftover temp upload files
+        const tempDir = path.join(__dirname, '..', 'temp-uploads');
+        if (fs.existsSync(tempDir)) {
+            try {
+                const tempFiles = fs.readdirSync(tempDir);
+                for (const f of tempFiles) {
+                    fs.unlinkSync(path.join(tempDir, f));
+                }
+            } catch (e) { /* ignore cleanup errors */ }
+        }
+
+        console.log(`🗑️ Environment ${envId} destroyed — all files purged`);
+        res.json({ message: 'Environment safely annihilated. All data has been permanently deleted.' });
     } catch (err) {
         res.status(500).json({ error: 'Panic failed: ' + err.message });
     }
 };
 
-// GET /api/env/active — List active environments
+// GET /api/env/active — List ONLY truly active environments
 exports.listActive = async (req, res) => {
     try {
         const dbEnvs = await Environment.find({ status: { $ne: 'destroyed' } })
             .sort({ createdAt: -1 })
-            .limit(20);
+            .limit(50);
         const memEnvs = engine.getActiveEnvironments();
 
-        // Merge — prefer DB data but include in-memory status
-        const merged = dbEnvs.map(dbEnv => {
+        const active = [];
+        const staleIds = [];
+
+        for (const dbEnv of dbEnvs) {
+            const envDir = path.join(WORKSPACES_DIR, dbEnv.envId);
+            const dirExists = fs.existsSync(envDir);
+
+            if (!dirExists) {
+                // Workspace is gone — mark as destroyed in DB and skip
+                staleIds.push(dbEnv.envId);
+                continue;
+            }
+
+            // Check TTL expiry: if createdAt + ttlSeconds < now, it's expired
+            const createdMs = new Date(dbEnv.createdAt).getTime();
+            const ttlMs = (dbEnv.ttlSeconds || 7200) * 1000;
+            const isExpired = Date.now() > (createdMs + ttlMs);
+
+            if (isExpired) {
+                // TTL expired — destroy workspace and mark in DB
+                try {
+                    fs.rmSync(envDir, { recursive: true, force: true });
+                } catch (e) { /* ignore */ }
+                staleIds.push(dbEnv.envId);
+                engine.triggerPanic(dbEnv.envId);
+                console.log(`⏰ TTL expired for ${dbEnv.envId} — auto-destroyed`);
+                continue;
+            }
+
+            // Calculate remaining TTL
+            const elapsedSeconds = Math.floor((Date.now() - createdMs) / 1000);
+            const remainingTtl = Math.max(0, (dbEnv.ttlSeconds || 7200) - elapsedSeconds);
+
             const memEnv = memEnvs.find(m => m.id === dbEnv.envId);
-            return {
+            active.push({
                 id: dbEnv.envId,
                 projectName: dbEnv.projectName || 'Unnamed',
                 type: dbEnv.type,
                 status: memEnv ? memEnv.status : dbEnv.status,
                 sourceUrl: dbEnv.sourceUrl,
-                ttlSeconds: dbEnv.ttlSeconds,
+                ttlSeconds: remainingTtl,
                 createdAt: dbEnv.createdAt
-            };
-        });
+            });
+        }
 
-        res.json(merged);
+        // Batch-update stale records to 'destroyed'
+        if (staleIds.length > 0) {
+            await Environment.updateMany(
+                { envId: { $in: staleIds } },
+                { status: 'destroyed' }
+            ).catch(() => {});
+        }
+
+        res.json(active);
     } catch (err) {
+        console.error('listActive error:', err);
         res.status(500).json({ error: 'Failed to fetch environments' });
     }
 };
